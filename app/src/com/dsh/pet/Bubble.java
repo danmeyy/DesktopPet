@@ -3,7 +3,6 @@ package com.dsh.pet;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
@@ -51,12 +50,9 @@ public class Bubble {
         view.setLineSpacing(dp(2), 1f);
         view.setMaxWidth(maxW);
         view.setMaxLines(6);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#F7FAFF"));
-        bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), Color.parseColor("#C9D8EE"));
-        view.setBackground(bg);
-        view.setPadding(dp(12), dp(9), dp(12), dp(9));
+        view.setBackground(new BubbleBg(ctx));
+        view.setLineSpacing(dp(3), 1f);
+        view.setPadding(dp(15), dp(10), dp(15), dp(12));
         view.setElevation(dp(6));
 
         lp = new WindowManager.LayoutParams(
@@ -81,8 +77,7 @@ public class Bubble {
             return;
         }
         view.post(new Adjust(this));
-        view.setAlpha(0f);
-        view.animate().alpha(1f).setDuration(180).start();
+        view.setAlpha(1f);
 
         long life = 2600L + text.length() * 110L;
         if (life > 9000L) life = 9000L;

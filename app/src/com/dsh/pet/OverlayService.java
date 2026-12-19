@@ -33,6 +33,7 @@ public class OverlayService extends Service {
     public static final String ACTION_START = "com.dsh.pet.START";
     public static final String ACTION_STOP = "com.dsh.pet.STOP";
     public static final String ACTION_SAY = "com.dsh.pet.SAY";
+    public static final String ACTION_RESIZE = "com.dsh.pet.RESIZE";
     private static final String CHANNEL_ID = "pet";
     private static final int NOTIF_ID = 42;
     private static final long MIN_GAP_MS = 75_000L;       // 两次主动搭话的最小间隔
@@ -123,7 +124,8 @@ public class OverlayService extends Service {
         try {
             int sw = getResources().getDisplayMetrics().widthPixels;
             int sh = getResources().getDisplayMetrics().heightPixels;
-            int pw = Math.max(1, (int) (Math.min(sw, sh) * 0.22f));
+            float petScale = Config.petSize(this) / 100f;
+            int pw = Math.max(1, Math.round(Math.min(sw, sh) * 0.22f * petScale));
             int ph = Math.max(1, Math.round(pw * 113f / 125f));   // 裁剪框 125x113
             lp = new WindowManager.LayoutParams(
                     pw,                                        // 固定像素：拖动时只改 x/y，不重排
@@ -909,6 +911,15 @@ public class OverlayService extends Service {
             startForegroundSafe();
             lastSpeakAt = 0L;
             speak("whisper", null);
+            return START_NOT_STICKY;
+        }
+        if (intent != null && ACTION_RESIZE.equals(intent.getAction())) {
+            if (petRoot == null) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            petRoot.pet().recomputeSize();
+            applyPetSize();
             return START_NOT_STICKY;
         }
         Config.setWanted(this, true);

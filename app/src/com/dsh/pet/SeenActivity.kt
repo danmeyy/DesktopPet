@@ -45,6 +45,7 @@ class SeenActivity : ComponentActivity() {
     @Composable
     private fun SeenScreen(spec: Theme.Spec, bg: Bitmap?, soft: Bitmap?) {
         val rows = remember { Logs.screenItems() }
+        val stagger = rememberStaggerState()
         PageFrame(
             spec = spec,
             bg = bg,
@@ -66,6 +67,7 @@ class SeenActivity : ComponentActivity() {
                 // 每条本来就是一张独立的卡，直接一条一个 item
                 items(count = shown) { i ->
                     val it = rows[i]
+                    StaggerIn(i, stagger) {
                     GlassCard(soft, modifier = Modifier.padding(bottom = 10.dp), padding = 0.dp, spacing = 0.dp) {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -83,6 +85,7 @@ class SeenActivity : ComponentActivity() {
                             Spacer(Modifier.height(8.dp))
                             Text(it.text, color = BodyColor, fontSize = 13.sp, lineHeight = 19.sp)
                         }
+                    }
                     }
                 }
                 if (rows.size > shown) {

@@ -12,13 +12,18 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,7 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +60,10 @@ class MemoryActivity : ComponentActivity() {
     private var status by mutableStateOf("读取中…")
     private var bad by mutableStateOf(false)
     private var armed by mutableStateOf(false)
+    private var editing by mutableStateOf<Logs.Digest?>(null)
+    private var editingVisible by mutableStateOf(false)
+    private var smartCounts by mutableStateOf<IntArray?>(null)
+    private var showClearDigests by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,13 +87,15 @@ class MemoryActivity : ComponentActivity() {
 
     @Composable
     private fun MemoryScreen(spec: Theme.Spec, bg: Bitmap?, soft: Bitmap?) {
+        Box(Modifier.fillMaxSize()) {
+        val stagger = rememberStaggerState()
         PageFrame(
             spec = spec,
             bg = bg,
             title = "她的记忆",
             subtitle = if (host) "存在 DSHBox 那边 · 说得上话才记得住" else "存在这台手机上 · 只给直连用",
             subtitleSize = 12.5f,
-            onBack = { closePage(this) }
+            onBack = { closePage(this@MemoryActivity) }
         ) {
             // 1.150：内容逐块变成 lazy item，块与块之间的顺序/间距与 1.149 一致
             item {
@@ -199,9 +212,14 @@ class MemoryActivity : ComponentActivity() {
                             .clip(RoundedCornerShape(3.dp))
                             .background(LineColor)
                     ) {
+                        val frac by animateFloatAsState(
+                            targetValue = pct / 100f,
+                            animationSpec = tween(220),
+                            label = "ctxBar"
+                        )
                         Box(
                             Modifier
-                                .fillMaxWidth(pct / 100f)
+                                .fillMaxWidth(frac)
                                 .fillMaxHeight()
                                 .background(bar)
                         )
@@ -226,17 +244,19 @@ class MemoryActivity : ComponentActivity() {
                 }
             }
             if (digests.size == 1) {
-                item { PageCard(soft) { DigestRow(digests[0]) } }
+                item { StaggerIn(0, stagger) { PageCard(soft) { DigestRow(digests[0]) } } }
             } else if (digests.isNotEmpty()) {
                 items(count = digests.size) { i ->
-                    CardRunRow(
-                        soft = soft,
-                        first = i == 0,
-                        last = i == digests.size - 1,
-                        padding = 2.dp
-                    ) {
-                        if (i > 0) DividerLine()
-                        DigestRow(digests[i])
+                    StaggerIn(i, stagger) {
+                        CardRunRow(
+                            soft = soft,
+                            first = i == 0,
+                            last = i == digests.size - 1,
+                            padding = 2.dp
+                        ) {
+                            if (i > 0) DividerLine()
+                            DigestRow(digests[i])
+                        }
                     }
                 }
             }
@@ -253,13 +273,118 @@ class MemoryActivity : ComponentActivity() {
                 GhostButton("清空全部") {
                     if (!armed) {
                         armed = true
-                        Toast.makeText(this@MemoryActivity, "再点一次就全清掉", Toast.LENGTH_SHORT).show()
+                        GlassToast.show(this@MemoryActivity, "再点一次就全清掉")
                     } else {
                         armed = false
                         clearAll()
                     }
                 }
             }
+        }
+
+        if (editingVisible) {
+            DigestEditorDialog(
+                initial = editing,
+                onDismiss = { editingVisible = false },
+                onSave = { text, lv ->
+                    saveDigest(editing, text, lv)
+                    editingVisible = false
+                }
+            )
+        }
+        val counts = smartCounts
+        if (counts != null) {
+            GlassDialog(
+                title = "智能删除",
+                onDismiss = { smartCounts = null },
+                confirmText = "删",
+                onConfirm = {
+                    smartCounts = null
+                    val done = Logs.smartClean(true)
+                    GlassToast.show(this@MemoryActivity, "删了 " + done.sum() + " 条")
+                    reload()
+                },
+                dismissText = "取消"
+            ) {
+                Text(
+                    "会删掉 " + counts.sum() + " 条：\n" +
+                        "· 重复或已经被别的条目包含：" + counts[0] + " 条\n" +
+                        "· 寒暄、没什么信息：" + counts[1] + " 条\n" +
+                        "· 太久没用（3 天档超过 7 天、7 天档超过 20 天）：" + counts[2] + " 条\n" +
+                        "· 超过容量，腾到九成：" + counts[3] + " 条\n\n" +
+                        "删了找不回来，继续吗？",
+                    color = BodyColor,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp
+                )
+            }
+        }
+        if (showClearDigests) {
+            GlassDialog(
+                title = "清空摘要",
+                onDismiss = { showClearDigests = false },
+                confirmText = "清空",
+                onConfirm = {
+                    showClearDigests = false
+                    Logs.digestSave(emptyList())
+                    GlassToast.show(this@MemoryActivity, "已清空")
+                    reload()
+                },
+                dismissText = "取消"
+            ) {
+                Text(
+                    "把压出来的聊天摘要全部删掉？原话还在，但她下次就想不起更早聊过什么了。",
+                    color = BodyColor,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp
+                )
+            }
+        }
+        }
+    }
+
+    @Composable
+    private fun DigestEditorDialog(
+        initial: Logs.Digest?,
+        onDismiss: () -> Unit,
+        onSave: (String, Int) -> Unit
+    ) {
+        var text by remember(initial) { mutableStateOf(initial?.text ?: "") }
+        var lv by remember(initial) { mutableStateOf(initial?.lv ?: 3) }
+        GlassDialog(
+            title = if (initial == null) "加一条摘要" else "改这条摘要",
+            onDismiss = onDismiss,
+            confirmText = "保存",
+            onConfirm = { onSave(text, lv) },
+            dismissText = "取消"
+        ) {
+            val shape = RoundedCornerShape(FieldCorner)
+            BasicTextField(
+                value = text,
+                onValueChange = { if (it.length <= 60) text = it },
+                textStyle = TextStyle(color = TextColor, fontSize = 15.sp),
+                cursorBrush = SolidColor(AccentColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(FieldTint)
+                    .border(1.dp, LineColor, shape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                decorationBox = { inner ->
+                    Box {
+                        if (text.isEmpty()) {
+                            Text("一句话，最多 60 字", color = SubColor, fontSize = 14.sp)
+                        }
+                        inner()
+                    }
+                }
+            )
+            ChipRow(
+                options = listOf("3 天", "7 天", "15 天", "30 天", "永久"),
+                selected = lv - 1,
+                onSelect = { lv = it + 1 }
+            )
+            Text("最多 60 字", color = SubColor, fontSize = 11.5.sp)
         }
     }
 
@@ -309,112 +434,40 @@ class MemoryActivity : ComponentActivity() {
     private fun removeDigest(d: Logs.Digest) {
         digests = digests.filterNot { it.at == d.at && it.text == d.text }
         Logs.digestSave(digests)
-        Toast.makeText(this, "删了，她下次就不记得这条", Toast.LENGTH_SHORT).show()
+        GlassToast.show(this, "删了，她下次就不记得这条")
     }
 
-    /** 加/改一条摘要：文字 + 等级，存回去后立刻生效。 */
+    private fun saveDigest(old: Logs.Digest?, raw: String, lv: Int) {
+        val t = raw.trim().replace(Regex("\\s+"), " ")
+        if (t.isEmpty()) {
+            GlassToast.show(this, "空的，没存")
+            return
+        }
+        val item = Logs.Digest(old?.at ?: System.currentTimeMillis(), lv, t.take(60))
+        digests = if (old == null) listOf(item) + digests
+        else digests.map { if (it.at == old.at && it.text == old.text) item else it }
+        Logs.digestSave(digests)
+        GlassToast.show(this, "存好了")
+    }
+
+    /** 加/改一条摘要：打开玻璃弹窗，保存逻辑在 saveDigest。 */
     private fun editDigest(old: Logs.Digest?) {
-        val d = resources.displayMetrics.density
-        fun px(v: Int) = (v * d).toInt()
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(px(20), px(8), px(20), 0)
-        val input = EditText(this)
-        input.hint = "一句话，最多 60 字"
-        input.setText(old?.text ?: "")
-        input.setSelection(input.text.length)
-        input.filters = arrayOf<InputFilter>(InputFilter.LengthFilter(60))
-        input.maxLines = 3
-        box.addView(input)
-
-        var lv = if (old != null) old.lv else 3
-        val labels = listOf("3 天", "7 天", "15 天", "30 天", "永久")
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.setPadding(0, px(10), 0, 0)
-        val chips = ArrayList<TextView>()
-
-        fun style(tv: TextView, on: Boolean) {
-            tv.setTextColor(if (on) OnAccent.toArgb() else TextColor.toArgb())
-            tv.background = GradientDrawable().apply {
-                cornerRadius = px(9).toFloat()
-                setColor(if (on) AccentColor.toArgb() else FieldTint.toArgb())
-            }
-        }
-
-        labels.forEachIndexed { i, label ->
-            val tv = TextView(this)
-            tv.text = label
-            tv.textSize = 13f
-            tv.gravity = Gravity.CENTER
-            tv.setPadding(px(4), px(7), px(4), px(7))
-            tv.setOnClickListener {
-                lv = i + 1
-                chips.forEachIndexed { k, v -> style(v, k + 1 == lv) }
-            }
-            chips.add(tv)
-            row.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        chips.forEachIndexed { i, v -> style(v, i + 1 == lv) }
-        box.addView(row)
-
-        AlertDialog.Builder(this)
-            .setTitle(if (old == null) "加一条摘要" else "改这条摘要")
-            .setView(box)
-            .setPositiveButton("保存") { _, _ ->
-                val t = input.text.toString().trim().replace(Regex("\\s+"), " ")
-                if (t.isEmpty()) {
-                    Toast.makeText(this, "空的，没存", Toast.LENGTH_SHORT).show()
-                } else {
-                    val item = Logs.Digest(old?.at ?: System.currentTimeMillis(), lv, t.take(60))
-                    digests = if (old == null) listOf(item) + digests
-                    else digests.map { if (it.at == old.at && it.text == old.text) item else it }
-                    Logs.digestSave(digests)
-                    Toast.makeText(this, "存好了", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        editing = old
+        editingVisible = true
     }
 
     /** 智能删：先算会删几条给用户看，确认了再真删。 */
     private fun smartDelete() {
         val counts = Logs.smartClean(false)
-        val total = counts.sum()
-        if (total == 0) {
-            Toast.makeText(this, "没有可以智能删掉的", Toast.LENGTH_SHORT).show()
+        if (counts.sum() == 0) {
+            GlassToast.show(this, "没有可以智能删掉的")
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("智能删除")
-            .setMessage(
-                "会删掉 $total 条：\n" +
-                    "· 重复或已经被别的条目包含：" + counts[0] + " 条\n" +
-                    "· 寒暄、没什么信息：" + counts[1] + " 条\n" +
-                    "· 太久没用（3 天档超过 7 天、7 天档超过 20 天）：" + counts[2] + " 条\n" +
-                    "· 超过容量，腾到九成：" + counts[3] + " 条\n\n" +
-                    "删了找不回来，继续吗？"
-            )
-            .setPositiveButton("删") { _, _ ->
-                val done = Logs.smartClean(true)
-                Toast.makeText(this, "删了 " + done.sum() + " 条", Toast.LENGTH_SHORT).show()
-                reload()
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        smartCounts = counts
     }
 
     private fun clearDigests() {
-        AlertDialog.Builder(this)
-            .setTitle("清空摘要")
-            .setMessage("把压出来的聊天摘要全部删掉？原话还在，但她下次就想不起更早聊过什么了。")
-            .setPositiveButton("清空") { _, _ ->
-                Logs.digestSave(emptyList())
-                Toast.makeText(this, "已清空", Toast.LENGTH_SHORT).show()
-                reload()
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        showClearDigests = true
     }
 
     private fun reload() {

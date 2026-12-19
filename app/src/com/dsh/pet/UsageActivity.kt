@@ -59,6 +59,7 @@ class UsageActivity : ComponentActivity() {
 
     @Composable
     private fun UsageScreen(spec: Theme.Spec, bg: Bitmap?, soft: Bitmap?) {
+        val stagger = rememberStaggerState()
         val today = Usage.dayOf(System.currentTimeMillis())
         val month = today.substring(0, 7)
         val todaySum = sum(days, today, today)
@@ -90,6 +91,7 @@ class UsageActivity : ComponentActivity() {
 
             // 今天
             item {
+                StaggerIn(0, stagger) {
                 PageCard(soft, padding = 0.dp) {
                     Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
                         Text("今天", color = SubColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -110,11 +112,13 @@ class UsageActivity : ComponentActivity() {
                         }
                     }
                 }
+                }
             }
             item { Spacer(Modifier.height(10.dp)) }
 
             // 近七天 / 本月
             item {
+                StaggerIn(1, stagger) {
                 Row(Modifier.fillMaxWidth()) {
                     GlassCard(soft, modifier = Modifier.weight(1f), padding = 0.dp, spacing = 0.dp) {
                         Column(Modifier.padding(14.dp)) {
@@ -142,6 +146,7 @@ class UsageActivity : ComponentActivity() {
                         }
                     }
                 }
+                }
             }
 
             if (days.isNotEmpty()) {
@@ -150,6 +155,7 @@ class UsageActivity : ComponentActivity() {
                 item { Spacer(Modifier.height(8.dp)) }
                 // 最多 7 行，一张卡还远不到 Constraints 上限
                 item {
+                    StaggerIn(2, stagger) {
                     PageCard(soft) {
                         val listed = ArrayList<Usage.Day>()
                         for (d in days) {
@@ -165,11 +171,13 @@ class UsageActivity : ComponentActivity() {
                             DayRow(d)
                         }
                     }
+                    }
                 }
             }
 
             item { Spacer(Modifier.height(18.dp)) }
             item {
+                StaggerIn(3, stagger) {
                 PageCard(soft) {
                     Text(
                         "换算用的牌价（元 / 百万 token）：高峰时段输入未命中 ¥2、命中 ¥0.04、输出 ¥8；" +
@@ -182,6 +190,7 @@ class UsageActivity : ComponentActivity() {
                         "没有 token 数字的那几天说明接口没回报 usage，这里不会用字数估算去凑。",
                         color = BodyColor, fontSize = 13.5.sp, lineHeight = 20.sp
                     )
+                }
                 }
             }
         }

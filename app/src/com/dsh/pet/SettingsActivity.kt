@@ -11,31 +11,45 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,8 +58,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -57,6 +74,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
@@ -129,7 +149,7 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    private fun toast(s: String) = GlassToast.show(this, s)
 
     /**
      * 这个页面是 Compose 重写的，真机上万一在组合阶段抛异常，系统往往连崩溃弹窗都不给，
@@ -168,16 +188,29 @@ private fun SettingsScreen(
     val ctx = LocalContext.current
     val act = ctx as Activity
     val haze = remember { HazeState() }
-    var tab by remember { mutableStateOf(0) }
     val tabs = listOf("大脑", "日志", "外观", "介绍", "关于")
+    val pagerState = rememberPagerState(pageCount = { tabs.size })
+    val pageScrolls = remember { List(tabs.size) { ScrollState(0) } }
+    var pageWidthPx by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    var tab by remember { mutableStateOf(0) }
     // 滑杆拖动中的临时值：只覆盖卡片的底色/模糊，松手才写盘。
     var liveTint by remember { mutableStateOf<Color?>(null) }
     var liveBlur by remember { mutableStateOf<Dp?>(null) }
     var liveBtnAlpha by remember { mutableStateOf<Float?>(null) }
     // 按钮底色用状态存：点色点后立刻重绘，不等 onRebake 的整页重建
-    var btnPrimary by remember { mutableStateOf(Theme.buttonPrimary(ctx, style)) }
-    var btnSecondary by remember { mutableStateOf(Theme.buttonSecondary(ctx, style)) }
+    var btnPrimary by remember(style) { mutableStateOf(Theme.buttonPrimary(ctx, style)) }
+    var btnSecondary by remember(style) { mutableStateOf(Theme.buttonSecondary(ctx, style)) }
     var liveBtnBlur by remember { mutableStateOf<Dp?>(null) }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collectLatest { settled ->
+            if (tab != settled) {
+                tab = settled
+                liveTint = null
+                liveBlur = null
+            }
+        }
+    }
     val glass = bg != null
     // 背景图的实际绘制原点/尺寸，卡片按它对齐采样（和子页面同一套）
     val bgOrigin = remember { mutableStateOf(Offset.Zero) }
@@ -223,71 +256,166 @@ private fun SettingsScreen(
                 CompositionLocalProvider(
                     androidx.compose.foundation.LocalOverscrollConfiguration provides null
                 ) {
-                    Column(
-                        Modifier
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 14.dp)
-                    ) {
-                        HeaderCard(soft)
-                        when (tab) {
-                            0 -> BrainPage(ctx, act, soft, onRebake)
-                            1 -> LogPage(ctx, soft)
-                            2 -> AppearancePage(
-                                ctx, act, soft, style, spec, onRebake, onPickImage,
-                                onLiveOpacity = { liveTint = cardTintFor(it) },
-                                onLiveBlur = { liveBlur = blurDpFor(it) },
-                                onLiveBtnAlpha = { liveBtnAlpha = it / 100f },
-                                onLiveBtnBlur = { liveBtnBlur = blurDpFor(it) },
-                                onPickPrimary = { btnPrimary = it; Theme.setButtonPrimary(ctx, style, it) },
-                                onPickSecondary = { btnSecondary = it; Theme.setButtonSecondary(ctx, style, it) },
-                                onLiveDone = {
-                                    liveTint = null
-                                    liveBlur = null
-                                    liveBtnAlpha = null
-                                    liveBtnBlur = null
-                                    onRebake()
+                            .onSizeChanged { pageWidthPx = it.width.toFloat() },
+                        beyondViewportPageCount = 1
+                    ) { page ->
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(pageScrolls[page])
+                        ) {
+                            Box(Modifier.padding(horizontal = 14.dp)) { HeaderCard(soft) }
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                                when (page) {
+                                    0 -> BrainPage(ctx, act, soft, onRebake)
+                                    1 -> LogPage(ctx, act, soft)
+                                    2 -> AppearancePage(
+                                        ctx, act, soft, style, spec, onRebake, onPickImage,
+                                        onLiveOpacity = { liveTint = cardTintFor(it) },
+                                        onLiveBlur = { liveBlur = blurDpFor(it) },
+                                        onLiveBtnAlpha = { liveBtnAlpha = it / 100f },
+                                        onLiveBtnBlur = { liveBtnBlur = blurDpFor(it) },
+                                        onPickPrimary = { btnPrimary = it; Theme.setButtonPrimary(ctx, style, it) },
+                                        onPickSecondary = { btnSecondary = it; Theme.setButtonSecondary(ctx, style, it) },
+                                        onLiveDone = {
+                                            liveTint = null
+                                            liveBlur = null
+                                            liveBtnAlpha = null
+                                            liveBtnBlur = null
+                                            onRebake()
+                                        }
+                                    )
+                                    3 -> IntroPage(soft)
+                                    else -> AboutPage(ctx, act, soft)
                                 }
-                            )
-                            3 -> IntroPage(soft)
-                            else -> AboutPage(ctx, act, soft)
+                            }
+                            Gap(26.dp)
                         }
-                        Gap(26.dp)
                     }
                 }
-                Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                val tabCount = tabs.size.coerceAtLeast(1)
+                var barWidth by remember { mutableStateOf(0f) }
+                Box(
+                    Modifier
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .graphicsLayer {
+                            val s = pageScrolls[pagerState.currentPage.coerceIn(0, pageScrolls.lastIndex)].value
+                            val f = (s / 220f).coerceIn(0f, 1f)
+                            alpha = 1f - 0.3f * f
+                        }
+                ) {
                     GlassCard(soft, corner = CardCorner, padding = 5.dp, spacing = 0.dp, gap = 0.dp) {
-                        Row(Modifier.fillMaxWidth()) {
-                            tabs.forEachIndexed { i, name ->
-                                val on = i == tab
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(ButtonCorner))
-                                        .background(if (on) AccentColor else Color.Transparent)
-                                        .clickable {
-                                            if (tab != i) {
-                                                tab = i
-                                                liveTint = null
-                                                liveBlur = null
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { barWidth = it.width.toFloat() }
+                                .pointerInput(tabCount, pageWidthPx) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val tw = if (tabCount > 0) barWidth / tabCount else 0f
+                                            if (tw > 0f && pageWidthPx > 0f) {
+                                                pagerState.dispatchRawDelta(dragAmount / tw * pageWidthPx)
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                            val target = pos.roundToInt().coerceIn(0, tabCount - 1)
+                                            scope.launch {
+                                                pagerState.animateScrollToPage(
+                                                    target,
+                                                    animationSpec = tween(280, easing = EaseStandard)
+                                                )
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                            val target = pos.roundToInt().coerceIn(0, tabCount - 1)
+                                            scope.launch {
+                                                pagerState.animateScrollToPage(
+                                                    target,
+                                                    animationSpec = tween(220, easing = EaseStandard)
+                                                )
                                             }
                                         }
-                                        .padding(vertical = 9.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        name,
-                                        color = if (on) OnAccent else TextColor.copy(alpha = 0.8f),
-                                        fontSize = 13.sp,
-                                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
                                     )
+                                }
+                        ) {
+                            Box(Modifier.matchParentSize()) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(1f / tabCount)
+                                        .fillMaxHeight()
+                                        .graphicsLayer {
+                                            val tw = if (tabCount > 0) barWidth / tabCount else 0f
+                                            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                                .coerceIn(0f, (tabCount - 1).toFloat())
+                                            translationX = pos * tw
+                                        }
+                                        .clip(RoundedCornerShape(ButtonCorner))
+                                        .background(AccentColor)
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth()) {
+                                tabs.forEachIndexed { i, name ->
+                                    val on = i == tab
+                                    val interaction = remember { MutableInteractionSource() }
+                                    val scale = rememberPressScale(interaction)
+                                    val textColor by animateColorAsState(
+                                        targetValue = if (on) OnAccent else TextColor.copy(alpha = 0.8f),
+                                        animationSpec = tween(180, easing = EaseStandard),
+                                        label = "tabText"
+                                    )
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .graphicsLayer {
+                                                scaleX = scale
+                                                scaleY = scale
+                                            }
+                                            .clickable(
+                                                interactionSource = interaction,
+                                                indication = null
+                                            ) {
+                                                if (tab != i) {
+                                                    tab = i
+                                                    liveTint = null
+                                                    liveBlur = null
+                                                    scope.launch {
+                                                        pagerState.animateScrollToPage(
+                                                            i,
+                                                            animationSpec = tween(300, easing = EaseStandard)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            .padding(vertical = 9.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            name,
+                                            color = textColor,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            GlassToastHost(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 88.dp)
+            )
         }
     }
 }
@@ -365,6 +493,10 @@ private fun BrainPage(ctx: Context, act: Activity, soft: Bitmap?, onRebake: () -
     // 看着像「默认人设不见了」）。在这个基础上改，保存时等于原文就按恢复默认处理。
     var persona by remember { mutableStateOf(Persona.custom(ctx).ifBlank { Persona.WHISPER }) }
     var nightSpeak by remember { mutableStateOf(Config.nightSpeak(ctx)) }
+    var voiceOn by remember { mutableStateOf(Config.voiceOn(ctx)) }
+    var voiceVolume by remember { mutableStateOf(Config.voiceVolume(ctx)) }
+    var petSize by remember { mutableStateOf(Config.petSize(ctx)) }
+    var guide by remember { mutableStateOf(false) }
 
     PermSection(ctx, act, soft)
 
@@ -389,7 +521,7 @@ private fun BrainPage(ctx: Context, act: Activity, soft: Bitmap?, onRebake: () -
         RowItem(
             "第一次用 DSHBox 登录态？",
             "得先在 DSHBox 里装 pet-brain 插件，否则她只会说「连不上大脑」",
-            onClick = { showPluginGuide(ctx, act) }
+            onClick = { guide = true }
         ) { Chip("看怎么装", true) }
         DividerLine()
         Field("API Key（sk-…，只存在本机）", key.value) { key.value = it }
@@ -400,7 +532,7 @@ private fun BrainPage(ctx: Context, act: Activity, soft: Bitmap?, onRebake: () -
             Config.setKey(ctx, key.value.trim())
             Config.setModel(ctx, model.value.trim())
             Config.setBase(ctx, base.value.trim())
-            Toast.makeText(ctx, "存好了", Toast.LENGTH_SHORT).show()
+            GlassToast.show(ctx, "存好了")
         }
         DividerLine()
         Text(
@@ -420,17 +552,16 @@ private fun BrainPage(ctx: Context, act: Activity, soft: Bitmap?, onRebake: () -
             GhostButton("保存人设", Modifier.weight(1f)) {
                 val t = persona.trim()
                 Persona.save(ctx, persona)
-                Toast.makeText(
+                GlassToast.show(
                     ctx,
-                    if (t.isEmpty() || t == Persona.WHISPER) "回到默认人设了" else "人设存好了",
-                    Toast.LENGTH_SHORT
-                ).show()
+                    if (t.isEmpty() || t == Persona.WHISPER) "回到默认人设了" else "人设存好了"
+                )
             }
             GhostButton("用回默认人设", Modifier.weight(1f)) {
                 Persona.clear(ctx)
                 // 恢复成默认原文，而不是清空成 placeholder
                 persona = Persona.WHISPER
-                Toast.makeText(ctx, "回到默认人设了", Toast.LENGTH_SHORT).show()
+                GlassToast.show(ctx, "回到默认人设了")
             }
         }
     }
@@ -451,6 +582,23 @@ private fun BrainPage(ctx: Context, act: Activity, soft: Bitmap?, onRebake: () -
             nightSpeak = it
             Config.setNightSpeak(ctx, it)
         }
+        DividerLine()
+        SwitchItem(
+            "开口说话（合成语音）",
+            if (voiceOn) "说话时播放一段合成语音，音量在下边调" else "关：只出文字，不出声",
+            voiceOn
+        ) {
+            voiceOn = it
+            Config.setVoiceOn(ctx, it)
+            if (!it) VoiceFx.stop()
+        }
+        DividerLine()
+        SliderItem(
+            "说话音量",
+            voiceVolume,
+            onLive = { voiceVolume = it },
+            onCommit = { voiceVolume = it; Config.setVoiceVolume(ctx, it); VoiceFx.applyVolume(ctx) }
+        )
     }
 
     Section("宿主插件", soft) {
@@ -476,12 +624,27 @@ private fun BrainPage(ctx: Context, act: Activity, soft: Bitmap?, onRebake: () -
             fontSize = 12.5.sp
         )
         DividerLine()
+        SliderItem(
+            "宠物大小",
+            petSize,
+            onLive = { petSize = it },
+            onCommit = {
+                petSize = it
+                Config.setPetSize(ctx, it)
+                if (OverlayService.running()) {
+                    ctx.startService(Intent(ctx, OverlayService::class.java).setAction(OverlayService.ACTION_RESIZE))
+                }
+            },
+            min = 50,
+            max = 200
+        )
+        DividerLine()
         ActionButton("启动宠物") {
             // 先记下「用户想要」，否则服务 onCreate 里那道「已收起就不出现」会把这次启动挡掉
             Config.setWanted(ctx, true)
             val svc = Intent(ctx, OverlayService::class.java).setAction(OverlayService.ACTION_START)
             if (android.os.Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(svc) else ctx.startService(svc)
-            Toast.makeText(ctx, "叫她出来了", Toast.LENGTH_SHORT).show()
+            GlassToast.show(ctx, "叫她出来了")
         }
         DividerLine()
         GhostButton("收起宠物") {
@@ -490,7 +653,33 @@ private fun BrainPage(ctx: Context, act: Activity, soft: Bitmap?, onRebake: () -
             ctx.startService(
                 Intent(ctx, OverlayService::class.java).setAction(OverlayService.ACTION_STOP)
             )
-            Toast.makeText(ctx, "收起来了", Toast.LENGTH_SHORT).show()
+            GlassToast.show(ctx, "收起来了")
+        }
+    }
+
+    if (guide) {
+        GlassDialog(
+            title = "先把插件装进 DSHBox",
+            onDismiss = { guide = false },
+            confirmText = "导出插件",
+            onConfirm = { guide = false; exportPlugin(ctx, act) },
+            dismissText = "知道了"
+        ) {
+            Text(
+                "最省事的一步：先点下面的「导出插件」，让文件落到共享区，然后把这句话原样丢给 DSHBox 的助手——\n\n" +
+                    "「把共享区里的 pet-brain 插件装进 profile」\n\n" +
+                    "它会照说明把两份文件放好、改好 profile 的清单。装完完全退出 DSHBox 再打开（只退到后台不算），" +
+                    "http://127.0.0.1:3080/pet-brain/health 返回 ok 就成了。\n\n" +
+                    "想自己动手（先放文件、最后改清单）：\n" +
+                    "1. 导出插件，解到 /sdcard/DSHBox/pet-brain-plugin\n" +
+                    "2. plugin 文件夹放到 DSHBox 的 dshbox-plugins/pet-brain/\n" +
+                    "3. 再复制一份到 profile 的 node_modules/@local/pet-brain\n" +
+                    "4. 最后在 profiles/web/package.json 里登记包名\n" +
+                    "5. 完全退出 DSHBox 再打开",
+                color = BodyColor,
+                fontSize = 13.sp,
+                lineHeight = 20.sp
+            )
         }
     }
 }
@@ -586,7 +775,7 @@ private fun openAllFiles(ctx: Context, act: Activity) {
                     Uri.parse("package:" + ctx.packageName)
                 ), 1005
             )
-            Toast.makeText(ctx, "把「所有文件访问」打开，回来再点一次", Toast.LENGTH_LONG).show()
+            GlassToast.show(ctx, "把「所有文件访问」打开，回来再点一次", true)
             return
         } catch (e: Throwable) {
             act.startActivityForResult(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), 1005)
@@ -608,12 +797,12 @@ private fun fillPerms(
         act.startActivityForResult(
             Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)), 1001
         )
-        Toast.makeText(ctx, "先打开「显示在其他应用上层」，回来再点一次", Toast.LENGTH_LONG).show()
+        GlassToast.show(ctx, "先打开「显示在其他应用上层」，回来再点一次", true)
         return
     }
     if (!a11y) {
         act.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        Toast.makeText(ctx, "到无障碍里找到「桌面宠物」打开，回来再点一次", Toast.LENGTH_LONG).show()
+        GlassToast.show(ctx, "到无障碍里找到「桌面宠物」打开，回来再点一次", true)
         return
     }
     if (!notif) {
@@ -624,7 +813,7 @@ private fun fillPerms(
         openAllFiles(ctx, act)
         return
     }
-    Toast.makeText(ctx, "四样都齐了", Toast.LENGTH_SHORT).show()
+    GlassToast.show(ctx, "四样都齐了")
 }
 
 private fun exportPlugin(ctx: Context, act: Activity) {
@@ -644,34 +833,14 @@ private fun exportPlugin(ctx: Context, act: Activity) {
             else -> "已导出到 " + r.where + "\n（没找到共享区，先放这儿；把 pet-brain-plugin 文件夹拷到" +
                 " DSHBox 的共享区，或让 DSH 会话直接读这个路径）"
         }
-        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+        GlassToast.show(ctx, msg, true)
     } catch (e: Throwable) {
-        Toast.makeText(ctx, "导出失败：" + e.message, Toast.LENGTH_LONG).show()
+        GlassToast.show(ctx, "导出失败：" + e.message, true)
     }
 }
 
-private fun showPluginGuide(ctx: Context, act: Activity) {
-    android.app.AlertDialog.Builder(act)
-        .setTitle("先把插件装进 DSHBox")
-        .setMessage(
-            "最省事的一步：先点下面的「导出插件」，让文件落到共享区，然后把这句话原样丢给 DSHBox 的助手——\n\n" +
-                "「把共享区里的 pet-brain 插件装进 profile」\n\n" +
-                "它会照说明把两份文件放好、改好 profile 的清单。装完完全退出 DSHBox 再打开（只退到后台不算），" +
-                "http://127.0.0.1:3080/pet-brain/health 返回 ok 就成了。\n\n" +
-                "想自己动手（先放文件、最后改清单）：\n" +
-                "1. 导出插件，解到 /sdcard/DSHBox/pet-brain-plugin\n" +
-                "2. plugin 文件夹放到 DSHBox 的 dshbox-plugins/pet-brain/\n" +
-                "3. 再复制一份到 profile 的 node_modules/@local/pet-brain\n" +
-                "4. 最后在 profiles/web/package.json 里登记包名\n" +
-                "5. 完全退出 DSHBox 再打开"
-        )
-        .setPositiveButton("导出插件") { _, _ -> exportPlugin(ctx, act) }
-        .setNegativeButton("知道了", null)
-        .show()
-}
-
 @Composable
-private fun LogPage(ctx: Context, soft: Bitmap?) {
+private fun LogPage(ctx: Context, act: Activity, soft: Bitmap?) {
     Section("日志", soft) {
         Text(
             "分成四页：她以为你在哪、什么时候读过屏、她到底看见了什么、以及你俩的聊天记录。读屏和位置记录只留最近两天，聊天记录只留最近三天的原话，都写在本机，不上传。",
@@ -680,18 +849,18 @@ private fun LogPage(ctx: Context, soft: Bitmap?) {
         DividerLine()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GhostButton("读屏时间线", Modifier.weight(1f)) {
-                ctx.startActivity(Intent(ctx, ScreenLogActivity::class.java))
+                openPage(act, ScreenLogActivity::class.java)
             }
             GhostButton("看见了什么", Modifier.weight(1f)) {
-                ctx.startActivity(Intent(ctx, SeenActivity::class.java))
+                openPage(act, SeenActivity::class.java)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GhostButton("你都在哪", Modifier.weight(1f)) {
-                ctx.startActivity(Intent(ctx, PlaceLogActivity::class.java))
+                openPage(act, PlaceLogActivity::class.java)
             }
             GhostButton("聊天记录", Modifier.weight(1f)) {
-                ctx.startActivity(Intent(ctx, ChatLogActivity::class.java))
+                openPage(act, ChatLogActivity::class.java)
             }
         }
     }
@@ -757,23 +926,17 @@ private fun AppearancePage(
         DividerLine()
         Text("强调色", color = TextColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         Text("按钮、选中态、勾选标记都跟着它变", color = SubColor, fontSize = 12.sp)
-        val accent = Theme.accentIndex(ctx, style)
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (i in 0 until Theme.accentCount()) {
-                Box(
-                    Modifier
-                        .size(if (i == accent) 30.dp else 26.dp)
-                        .clip(RoundedCornerShape(FieldCorner))
-                        .background(Color(Theme.accentAt(i)))
-                        .border(
-                            if (i == accent) 2.dp else 1.dp,
-                            if (i == accent) OnAccent else LineColor,
-                            RoundedCornerShape(FieldCorner)
-                        )
-                        .clickable { Theme.setAccentIndex(ctx, style, i); onRebake() }
-                )
+        val customAccent = Theme.customAccent(ctx, style)
+        val accentIdx = Theme.accentIndex(ctx, style)
+        ColorChoiceRow(
+            current = customAccent,
+            defaultColor = Theme.accentAt(accentIdx),
+            defaultText = "跟预设调色板 · " + Theme.accentName(accentIdx),
+            onPick = { color ->
+                if (color == 0) Theme.resetAccent(ctx, style) else Theme.setAccentColor(ctx, style, color)
+                onRebake()
             }
-        }
+        )
 
         DividerLine()
         Text("圆角", color = TextColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -827,12 +990,22 @@ private fun AppearancePage(
             )
             DividerLine()
             Text("主按钮底色", color = TextColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text("默认跟强调色；选一个就固定用它", color = SubColor, fontSize = 12.sp)
-            BtnColorRow(Theme.buttonPrimary(ctx, style), true) { onPickPrimary(it) }
+            Text("默认跟强调色；点色块可自由选色", color = SubColor, fontSize = 12.sp)
+            ColorChoiceRow(
+                current = Theme.buttonPrimary(ctx, style),
+                defaultColor = spec.accent,
+                defaultText = "跟强调色",
+                onPick = { onPickPrimary(it) }
+            )
             DividerLine()
             Text("次按钮底色", color = TextColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text("默认是白膜；选一个就固定用它", color = SubColor, fontSize = 12.sp)
-            BtnColorRow(Theme.buttonSecondary(ctx, style), false) { onPickSecondary(it) }
+            Text("默认是白膜；点色块可自由选色", color = SubColor, fontSize = 12.sp)
+            ColorChoiceRow(
+                current = Theme.buttonSecondary(ctx, style),
+                defaultColor = 0xFFFFFFFF.toInt(),
+                defaultText = "跟默认白膜",
+                onPick = { onPickSecondary(it) }
+            )
             DividerLine()
             GhostButton("这个风格恢复默认") {
                 Theme.reset(ctx, style); onLiveDone()
@@ -843,12 +1016,17 @@ private fun AppearancePage(
         Text("文字颜色", color = TextColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         Text("大字是标题和接口名，小字是说明文字。不选就是跟随当前风格的自动配色。", color = SubColor, fontSize = 12.sp)
         Text("大字颜色", color = TextColor, fontSize = 13.sp)
-        BtnColorRow(Theme.textColor(ctx, style), true) {
-            Theme.setTextColor(ctx, style, it)
-            // 立刻把新颜色灌进调色板（TextColor 是 mutableStateOf，读它的地方会马上重绘）
-            TextColor = Color(Theme.spec(ctx).text)
-            onRebake()
-        }
+        ColorChoiceRow(
+            current = Theme.textColor(ctx, style),
+            defaultColor = spec.text,
+            defaultText = "跟随风格自动配色",
+            onPick = { color ->
+                Theme.setTextColor(ctx, style, color)
+                // 立刻把新颜色灌进调色板（TextColor 是 mutableStateOf，读它的地方会马上重绘）
+                TextColor = Color(Theme.spec(ctx).text)
+                onRebake()
+            }
+        )
         SliderItem(
             "大字深浅",
             if (Theme.textAlpha(ctx, style) < 0) 100 else Theme.textAlpha(ctx, style),
@@ -862,11 +1040,16 @@ private fun AppearancePage(
         )
         DividerLine()
         Text("小字颜色", color = TextColor, fontSize = 13.sp)
-        BtnColorRow(Theme.subColor(ctx, style), false) {
-            Theme.setSubColor(ctx, style, it)
-            SubColor = Color(Theme.spec(ctx).sub)
-            onRebake()
-        }
+        ColorChoiceRow(
+            current = Theme.subColor(ctx, style),
+            defaultColor = spec.sub,
+            defaultText = "跟随风格自动配色",
+            onPick = { color ->
+                Theme.setSubColor(ctx, style, color)
+                SubColor = Color(Theme.spec(ctx).sub)
+                onRebake()
+            }
+        )
         SliderItem(
             "小字深浅",
             if (Theme.subAlpha(ctx, style) < 0) 66 else Theme.subAlpha(ctx, style),
@@ -954,7 +1137,7 @@ private fun AboutPage(ctx: Context, act: Activity, soft: Bitmap?) {
             color = SubColor, fontSize = 13.sp
         )
         DividerLine()
-        GhostButton("看看她记住了什么") { ctx.startActivity(Intent(ctx, MemoryActivity::class.java)) }
+        GhostButton("看看她记住了什么") { openPage(act, MemoryActivity::class.java) }
     }
 
     Section("用量", soft) {
@@ -963,7 +1146,7 @@ private fun AboutPage(ctx: Context, act: Activity, soft: Bitmap?) {
             color = SubColor, fontSize = 13.sp
         )
         DividerLine()
-        GhostButton("看看用量") { ctx.startActivity(Intent(ctx, UsageActivity::class.java)) }
+        GhostButton("看看用量") { openPage(act, UsageActivity::class.java) }
     }
 
 
@@ -989,14 +1172,14 @@ private fun AboutPage(ctx: Context, act: Activity, soft: Bitmap?) {
         )
         DividerLine()
         GhostButton("立即清理") {
-            Toast.makeText(ctx, "正在清理…", Toast.LENGTH_SHORT).show()
+            GlassToast.show(ctx, "正在清理…")
             val t = Thread({
                 val r = Cleaner.clean(ctx)
                 val after = Cleaner.scan(ctx)
                 main.post {
                     usage = after
                     val msg = "清掉了 " + fmtSize(r.framesFreed + r.filesFreed)
-                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                    GlassToast.show(ctx, msg)
                 }
             }, "pet-clean")
             t.isDaemon = true
@@ -1116,40 +1299,169 @@ private fun Field(
     }
 }
 
-/** 按钮底色选择行：第一个圆点是「默认」，后面是 8 个强调色。 */
+/** 颜色选择行：左边是当前颜色块，点开自由选色；设置过就显示「恢复默认」。 */
 @Composable
-private fun BtnColorRow(current: Int, followAccent: Boolean, onPick: (Int) -> Unit) {
+private fun ColorChoiceRow(
+    current: Int,
+    defaultColor: Int,
+    defaultText: String,
+    onPick: (Int) -> Unit
+) {
+    var picker by remember { mutableStateOf(false) }
+    val shown = if (current == 0) defaultColor else current
+    val label = if (current == 0) defaultText else "自定义 #" + String.format("%06X", current and 0xFFFFFF)
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
             Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(17.dp))
-                .background(if (followAccent) AccentColor else Color.White.copy(alpha = 0.35f))
-                .border(
-                    if (current == 0) 2.dp else 1.dp,
-                    if (current == 0) OnAccent else LineColor,
-                    RoundedCornerShape(17.dp)
-                )
-                .clickable { onPick(0) }
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(shown))
+                .border(if (current == 0) 1.dp else 2.dp, if (current == 0) LineColor else OnAccent, RoundedCornerShape(12.dp))
+                .clickable { picker = true }
         )
-        for (i in 0 until Theme.accentCount()) {
-            val c = Theme.accentAt(i)
-            val on = current != 0 && current.toLong() == c.toLong()
+        Column(Modifier.weight(1f)) {
+            Text(label, color = TextColor, fontSize = 12.5.sp)
+            Text("点色块自由选色", color = SubColor, fontSize = 11.sp)
+        }
+        if (current != 0) {
             Box(
                 Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(Color(c))
-                    .border(
-                        if (on) 2.dp else 1.dp,
-                        if (on) OnAccent else LineColor,
-                        RoundedCornerShape(17.dp)
-                    )
-                    .clickable { onPick(c) }
-            )
+                    .clip(RoundedCornerShape(FieldCorner))
+                    .background(FieldTint)
+                    .border(1.dp, LineColor, RoundedCornerShape(FieldCorner))
+                    .clickable { onPick(0) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Text("恢复默认", color = TextColor, fontSize = 12.sp)
+            }
         }
+    }
+    if (picker) {
+        ColorPickerDialog(title = "选择颜色", initial = shown, onDismiss = { picker = false }) { color ->
+            picker = false
+            onPick(color)
+        }
+    }
+}
+
+/** 自由选色：色相/饱和度/亮度三滑杆 + HEX 输入，确定后返回 0xFFRRGGBB。 */
+@Composable
+private fun ColorPickerDialog(
+    title: String,
+    initial: Int,
+    onDismiss: () -> Unit,
+    onPick: (Int) -> Unit
+) {
+    val start = initial or 0xFF000000.toInt()
+    val startHsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(start, it) } }
+    var h by remember { mutableFloatStateOf(startHsv[0]) }
+    var s by remember { mutableFloatStateOf(startHsv[1]) }
+    var v by remember { mutableFloatStateOf(startHsv[2]) }
+    var hex by remember { mutableStateOf(String.format("#%06X", start and 0xFFFFFF)) }
+    var hexError by remember { mutableStateOf(false) }
+    val rgb = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))
+    GlassDialog(
+        title = title,
+        onDismiss = onDismiss,
+        confirmText = "确定",
+        onConfirm = { onPick(rgb) },
+        dismissText = "取消"
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(rgb))
+                    .border(1.dp, LineColor, RoundedCornerShape(14.dp))
+            )
+            Column {
+                Text("当前颜色", color = SubColor, fontSize = 11.sp)
+                Text(String.format("#%06X", rgb and 0xFFFFFF), color = TextColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        ColorSliderRow("色相", h, 0f..360f, String.format("%.0f°", h)) { value ->
+            h = value
+            hex = String.format("#%06X", android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) and 0xFFFFFF)
+            hexError = false
+        }
+        ColorSliderRow("饱和度", s, 0f..1f, (s * 100).toInt().toString() + "%") { value ->
+            s = value
+            hex = String.format("#%06X", android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) and 0xFFFFFF)
+            hexError = false
+        }
+        ColorSliderRow("亮度", v, 0f..1f, (v * 100).toInt().toString() + "%") { value ->
+            v = value
+            hex = String.format("#%06X", android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) and 0xFFFFFF)
+            hexError = false
+        }
+        Text("十六进制", color = SubColor, fontSize = 11.sp)
+        BasicTextField(
+            value = hex,
+            onValueChange = { text ->
+                hex = text
+                val clean = text.trim().removePrefix("#")
+                val valid = clean.length == 6 && clean.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
+                hexError = !valid
+                if (valid) {
+                    val c = 0xFF000000.toInt() or clean.toLong(16).toInt()
+                    val arr = FloatArray(3)
+                    android.graphics.Color.colorToHSV(c, arr)
+                    h = arr[0]
+                    s = arr[1]
+                    v = arr[2]
+                }
+            },
+            singleLine = true,
+            textStyle = TextStyle(color = TextColor, fontSize = 14.sp),
+            cursorBrush = SolidColor(AccentColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(FieldCorner))
+                .background(FieldTint)
+                .border(
+                    1.dp,
+                    if (hexError) Color(0xFFFF5A5A) else LineColor,
+                    RoundedCornerShape(FieldCorner)
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        )
+        if (hexError) {
+            Text("请输入 6 位十六进制，例如 #3482FF", color = Color(0xFFFF5A5A), fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun ColorSliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueText: String,
+    onChange: (Float) -> Unit
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = TextColor, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+            Text(valueText, color = AccentColor, fontSize = 12.sp)
+        }
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = AccentColor,
+                activeTrackColor = AccentColor,
+                inactiveTrackColor = LineColor
+            )
+        )
     }
 }

@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.media.AudioAttributes;
+import android.media.SoundPool;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -78,6 +80,13 @@ public class PetView extends View {
     private final Runnable changeRunnable = new ChangeAnim(this);
     private long lastTapAt = 0L;
 
+    // 点一下的 Q 弹反馈：画布内缩放，不碰浮窗尺寸，避免闪
+    private float bounceSX = 1f, bounceSY = 1f;
+    private long bounceStart;
+    private final Runnable bounceTick = new BounceTick(this);
+    private SoundPool soundPool;
+    private int tapSoundId;
+
     private final Runnable tick = new Ticker(this);
 
     public PetView(Context ctx, WindowManager wm, WindowManager.LayoutParams lp, Runnable onClose, Runnable onChat) {
@@ -88,7 +97,53 @@ public class PetView extends View {
         this.onChat = onChat;
         loadIndex();
         loadCrop();
+        initSound();
         if (!ids.isEmpty()) loadAnim(random.nextInt(ids.size()));
+    }
+
+    private void initSound() {
+        try {
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+            soundPool = new SoundPool.Builder().setMaxStreams(2).setAudioAttributes(attrs).build();
+            tapSoundId = soundPool.load(getContext(), R.raw.tap_pop, 1);
+        } catch (Throwable t) {
+            soundPool = null;
+            tapSoundId = 0;
+        }
+    }
+
+    private void playTapSound() {
+        if (soundPool == null || tapSoundId == 0) return;
+        try {
+            soundPool.play(tapSoundId, 0.35f, 0.35f, 1, 0, 1f);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void startBounce() {
+        bounceStart = SystemClock.uptimeMillis();
+        handler.removeCallbacks(bounceTick);
+        handler.post(bounceTick);
+    }
+
+    void stepBounce() {
+        long t = SystemClock.uptimeMillis() - bounceStart;
+        if (t >= 520L) {
+            bounceSX = 1f;
+            bounceSY = 1f;
+            invalidate();
+            return;
+        }
+        float u = t / 520f;
+        float env = (1f - u) * (1f - u);
+        float w = (float) Math.sin(u * Math.PI * 3f);
+        bounceSX = 1f + 0.06f * env * w;
+        bounceSY = 1f - 0.15f * env * w;
+        invalidate();
+        handler.postDelayed(bounceTick, 16L);
     }
 
     public void setWindowView(View v) {
@@ -415,7 +470,8 @@ public class PetView extends View {
         int sw = getResources().getDisplayMetrics().widthPixels;
         int sh = getResources().getDisplayMetrics().heightPixels;
         int base = Math.min(sw, sh);
-        int w = Math.max(1, (int) (base * 0.22f));
+        float petScale = Config.petSize(getContext()) / 100f;
+        int w = Math.max(1, Math.round(base * 0.22f * petScale));
         int h = Math.max(1, Math.round(w * (float) src.height() / Math.max(1, src.width())));
         if (w != wantW || h != wantH) {
             wantW = w;
@@ -440,6 +496,13 @@ public class PetView extends View {
         if (b == null || b.isRecycled()) return;
         int w = getWidth(), h = getHeight();
         dst.set(0, 0, w, h);
+        boolean bouncing = bounceSX != 1f || bounceSY != 1f;
+        if (bouncing) {
+            canvas.save();
+            canvas.translate(w / 2f, h);
+            canvas.scale(bounceSX, bounceSY);
+            canvas.translate(-w / 2f, -h);
+        }
         if (flip) {
             canvas.save();
             canvas.scale(-1f, 1f, w / 2f, h / 2f);
@@ -448,6 +511,7 @@ public class PetView extends View {
         } else {
             canvas.drawBitmap(b, src.isEmpty() ? null : src, dst, paint);
         }
+        if (bouncing) canvas.restore();
     }
 
     @Override
@@ -531,8 +595,10 @@ public class PetView extends View {
                         handler.removeCallbacks(changeRunnable);
                         if (onChat != null) onChat.run();
                     } else {
-                        // 单击：稍等一下再换动作，给双击留出窗口
+                        // 单击：立刻 Q 弹一下 + 音效，换动作稍等一下，给双击留出窗口
                         lastTapAt = now;
+                        startBounce();
+                        playTapSound();
                         handler.removeCallbacks(changeRunnable);
                         handler.postDelayed(changeRunnable, 300);
                     }
@@ -562,6 +628,19 @@ public class PetView extends View {
         super.onAttachedToWindow();
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 100);
+    }
+
+    private static final class BounceTick implements Runnable {
+        private final PetView view;
+
+        BounceTick(PetView v) {
+            this.view = v;
+        }
+
+        @Override
+        public void run() {
+            view.stepBounce();
+        }
     }
 
     private static final class LongPress implements Runnable {
@@ -633,6 +712,14 @@ public class PetView extends View {
     @Override
     protected void onDetachedFromWindow() {
         handler.removeCallbacksAndMessages(null);
+        if (soundPool != null) {
+            try {
+                soundPool.release();
+            } catch (Throwable ignored) {
+            }
+            soundPool = null;
+            tapSoundId = 0;
+        }
         for (Bitmap b : frames) if (b != null && !b.isRecycled()) b.recycle();
         frames = new Bitmap[0];
         for (Frames f : cache.values()) if (f.b != frames) recycle(f.b);

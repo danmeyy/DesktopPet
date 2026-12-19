@@ -125,6 +125,24 @@ public final class Theme {
         prefs(c).edit().putInt("ui_" + style + "_accent", clamp(index, 0, ACCENTS.length - 1)).apply();
     }
 
+    /** 自定义强调色；0 表示仍用预设调色板里的那一枚。 */
+    static int customAccent(Context c, String style) {
+        return prefs(c).getInt("ui_" + style + "_accent_color", 0);
+    }
+
+    static int accentColor(Context c, String style) {
+        int custom = customAccent(c, style);
+        return custom != 0 ? custom : ACCENTS[accentIndex(c, style)];
+    }
+
+    static void setAccentColor(Context c, String style, int color) {
+        prefs(c).edit().putInt("ui_" + style + "_accent_color", 0xFF000000 | (color & 0x00FFFFFF)).apply();
+    }
+
+    static void resetAccent(Context c, String style) {
+        prefs(c).edit().remove("ui_" + style + "_accent_color").remove("ui_" + style + "_accent").apply();
+    }
+
     static int radiusIndex(Context c, String style) {
         return clamp(prefs(c).getInt("ui_" + style + "_radius", defaultRadius(style)), 0, RADII.length - 1);
     }
@@ -258,6 +276,11 @@ public final class Theme {
         SharedPreferences p = prefs(c);
         return p.contains("ui_" + style + "_tone")
                 || p.contains("ui_" + style + "_accent")
+                || p.contains("ui_" + style + "_accent_color")
+                || p.contains("ui_" + style + "_text")
+                || p.contains("ui_" + style + "_sub")
+                || p.contains("ui_" + style + "_btn_primary")
+                || p.contains("ui_" + style + "_btn_secondary")
                 || p.contains("ui_" + style + "_radius")
                 || p.contains("ui_" + style + "_card_op")
                 || p.contains("ui_" + style + "_card_blur")
@@ -270,6 +293,13 @@ public final class Theme {
         prefs(c).edit()
                 .remove("ui_" + style + "_tone")
                 .remove("ui_" + style + "_accent")
+                .remove("ui_" + style + "_accent_color")
+                .remove("ui_" + style + "_text")
+                .remove("ui_" + style + "_text_alpha")
+                .remove("ui_" + style + "_sub")
+                .remove("ui_" + style + "_sub_alpha")
+                .remove("ui_" + style + "_btn_primary")
+                .remove("ui_" + style + "_btn_secondary")
                 .remove("ui_" + style + "_radius")
                 .remove("ui_" + style + "_card_op")
                 .remove("ui_" + style + "_card_blur")
@@ -369,13 +399,16 @@ public final class Theme {
         String style = style(c);
         return style + "|" + tone(c, style) + "|" + accentIndex(c, style) + "|" + radiusIndex(c, style)
                 + "|" + cardOpacity(c, style) + "|" + cardBlur(c, style)
-                + "|" + buttonOpacity(c, style) + "|" + buttonBlur(c, style);
+                + "|" + buttonOpacity(c, style) + "|" + buttonBlur(c, style)
+                + "|" + accentColor(c, style) + "|" + buttonPrimary(c, style)
+                + "|" + buttonSecondary(c, style) + "|" + textColor(c, style)
+                + "|" + subColor(c, style) + "|" + textAlpha(c, style) + "|" + subAlpha(c, style);
     }
 
     static Spec spec(Context c) {
         String style = style(c);
         int tone = tone(c, style);
-        int accent = ACCENTS[accentIndex(c, style)];
+        int accent = accentColor(c, style);
         int radius = RADII[radiusIndex(c, style)];
 
         Spec s = new Spec();

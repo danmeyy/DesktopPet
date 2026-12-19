@@ -74,4 +74,33 @@ public final class Config {
     public static void setNightSpeak(Context c, boolean on) {
         sp(c).edit().putBoolean("night_speak", on).apply();
     }
+
+    /** 宠物大小百分比（50–200，默认 100）。 */
+    public static int petSize(Context c) {
+        int v = sp(c).getInt("pet_size", 100);
+        return Math.max(50, Math.min(200, v));
+    }
+
+    public static void setPetSize(Context c, int v) {
+        sp(c).edit().putInt("pet_size", Math.max(50, Math.min(200, v))).apply();
+    }
+
+    /** 说话时播放合成语音音效（开关，默认开）。 */
+    public static boolean voiceOn(Context c) {
+        return sp(c).getBoolean("voice_on", true);
+    }
+
+    public static void setVoiceOn(Context c, boolean on) {
+        sp(c).edit().putBoolean("voice_on", on).apply();
+    }
+
+    /** 说话音效音量（0–100，默认 65）。 */
+    public static int voiceVolume(Context c) {
+        int v = sp(c).getInt("voice_volume", 65);
+        return Math.max(0, Math.min(100, v));
+    }
+
+    public static void setVoiceVolume(Context c, int v) {
+        sp(c).edit().putInt("voice_volume", Math.max(0, Math.min(100, v))).apply();
+    }
 }

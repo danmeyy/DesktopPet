@@ -3,7 +3,6 @@ package com.dsh.pet;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -59,15 +58,12 @@ public class PetRoot extends FrameLayout {
 
         bubble = new TextView(ctx);
         bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        bubble.setTextColor(Color.parseColor("#1B2430"));
+        bubble.setTextColor(Color.parseColor("#14202F"));
         bubble.setLineSpacing(dp(2), 1f);
         bubble.setMaxLines(10);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#F7FAFF"));
-        bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), Color.parseColor("#C9D8EE"));
-        bubble.setBackground(bg);
-        bubble.setPadding(dp(11), dp(8), dp(11), dp(8));
+        bubble.setLineSpacing(dp(3), 1f);
+        bubble.setBackground(new BubbleBg(ctx));
+        bubble.setPadding(dp(15), dp(10), dp(15), dp(12));
         bubble.setVisibility(GONE);
         LayoutParams blp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         blp.gravity = Gravity.TOP | Gravity.START;
@@ -200,6 +196,8 @@ public class PetRoot extends FrameLayout {
             pet.setLayoutParams(p);
         }
         if (!bubbleVisible() && !roaming) {
+            petBaseX = clampX(petBaseX);
+            petBaseY = clampY(petBaseY);
             lp.width = w;
             lp.height = h;
             lp.x = petBaseX;
@@ -212,6 +210,7 @@ public class PetRoot extends FrameLayout {
     private String lastText = "";
 
     public void say(String text) {
+        VoiceFx.speak(getContext(), text);
         if (text == null || text.length() == 0) return;
         lastText = text;
         if (bubbleWin.usable()) {
@@ -272,7 +271,11 @@ public class PetRoot extends FrameLayout {
         pet.setY(petBaseY - top);
         bubble.setX(bx - left);
         bubble.setY(by - top);
-        bubble.setAlpha(0f);
+        bubble.setAlpha(1f);
+        bubble.setPivotX(bw / 2f);
+        bubble.setPivotY(bh);
+        bubble.setScaleX(0.92f);
+        bubble.setScaleY(0.92f);
 
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.x = left;
@@ -280,7 +283,8 @@ public class PetRoot extends FrameLayout {
         lp.width = Math.max(1, right - left);
         lp.height = Math.max(1, bottom - top);
         push();
-        bubble.animate().alpha(1f).setDuration(140).start();
+        bubble.animate().scaleX(1f).scaleY(1f)
+                .setDuration(170).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
 
         cancelHide();
         hideRunnable = new HideBubble(this);
@@ -295,6 +299,7 @@ public class PetRoot extends FrameLayout {
     }
 
     void finishHide() {
+        VoiceFx.stop();
         cancelHide();
         bubbleShown = false;
         bubbleWin.hide();
@@ -312,6 +317,7 @@ public class PetRoot extends FrameLayout {
     }
 
     private void hideBubbleNow() {
+        VoiceFx.stop();
         cancelHide();
         bubbleShown = false;
         bubbleWin.hide();
@@ -334,6 +340,7 @@ public class PetRoot extends FrameLayout {
 
     /** 窗口移除后清掉定时任务和气泡窗。 */
     public void dispose() {
+        VoiceFx.stop();
         cancelHide();
         bubbleWin.release();
         setOnClickListener(null);
@@ -508,6 +515,7 @@ public class PetRoot extends FrameLayout {
 
         @Override
         public void onHidden() {
+            VoiceFx.stop();
             root.bubbleShown = false;
         }
     }
@@ -576,7 +584,8 @@ public class PetRoot extends FrameLayout {
         @Override
         public void run() {
             if (!root.bubbleShown) return;
-            if (root.bubbleWin.placed()) return;
+            // 窗口已经真的挂上就不再补画同窗气泡，避免同一个气泡弹两次
+            if (root.bubbleWin.usable()) return;
             root.bubbleWin.markBad();
             root.bubbleShown = false;
             if (root.lastText != null && root.lastText.length() > 0) root.sayInline(root.lastText);

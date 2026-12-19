@@ -4,9 +4,11 @@ import android.app.Activity
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
@@ -170,6 +173,11 @@ internal fun PageFrame(
                     content()
                 }
             }
+            GlassToastHost(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 34.dp)
+            )
         }
     }
 }
@@ -310,10 +318,19 @@ internal fun HeaderButton(soft: Bitmap?, text: String, onClick: () -> Unit) {
         // 标题/副标题整段消失，只剩这颗按钮浮在顶上（1.136 的「胶囊标题」）。
         fillWidth = false
     ) {
+        val interaction = remember { MutableInteractionSource() }
+        val scale = rememberPressScale(interaction)
         Box(
             Modifier
                 .heightIn(min = 40.dp)
-                .clickable { onClick() }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current
+                ) { onClick() }
                 .padding(horizontal = 14.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -336,12 +353,12 @@ internal fun EmptyCard(soft: Bitmap?, head: String, body: String) {
 
 internal fun closePage(a: Activity) {
     a.finish()
-    a.overridePendingTransition(animRes(a, "miui_hold"), animRes(a, "miui_out"))
+    a.overridePendingTransition(animRes(a, "fade_in"), animRes(a, "fade_out"))
 }
 
 internal fun openPage(a: Activity, cls: Class<*>) {
     a.startActivity(android.content.Intent(a, cls))
-    a.overridePendingTransition(animRes(a, "miui_in"), animRes(a, "miui_hold"))
+    a.overridePendingTransition(animRes(a, "fade_in"), animRes(a, "fade_out"))
 }
 
 private fun animRes(a: Activity, name: String): Int =

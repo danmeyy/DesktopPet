@@ -71,6 +71,7 @@ class ChatLogActivity : ComponentActivity() {
             out
         }
         val listState = rememberLazyListState()
+        val stagger = rememberStaggerState()
         LaunchedEffect(rows.size) {
             if (rows.isEmpty()) return@LaunchedEffect
             // LazyColumn 没有 maxValue：等一帧量出内容，滚到最后一项（越界的滚动会被夹住），
@@ -101,16 +102,18 @@ class ChatLogActivity : ComponentActivity() {
                 items(count = rows.size) { i ->
                     val row = rows[i]
                     val day = row.day
-                    if (day != null) {
-                        Text(
-                            day,
-                            color = SubColor,
-                            fontSize = 11.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)
-                        )
-                    } else {
-                        Bubble(spec, soft, row.item!!)
+                    StaggerIn(i, stagger) {
+                        if (day != null) {
+                            Text(
+                                day,
+                                color = SubColor,
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)
+                            )
+                        } else {
+                            Bubble(spec, soft, row.item!!)
+                        }
                     }
                 }
             }

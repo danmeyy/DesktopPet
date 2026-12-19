@@ -2,9 +2,11 @@ package com.dsh.pet
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -40,6 +44,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -197,14 +202,21 @@ fun SliderItem(
     title: String,
     value: Int,
     onLive: (Int) -> Unit,
-    onCommit: (Int) -> Unit
+    onCommit: (Int) -> Unit,
+    min: Int = 0,
+    max: Int = 100
 ) {
     var v by remember { mutableStateOf(value.toFloat()) }
     LaunchedEffect(value) { v = value.toFloat() }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        val shown by animateFloatAsState(
+            targetValue = v,
+            animationSpec = tween(durationMillis = 140, easing = EaseDecel),
+            label = "sliderValue"
+        )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, color = TextColor, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Text("${v.toInt()}%", color = AccentColor, fontSize = 13.sp)
+            Text("${shown.toInt()}%", color = AccentColor, fontSize = 13.sp)
         }
         Slider(
             value = v,
@@ -213,7 +225,7 @@ fun SliderItem(
                 onLive(it.toInt())
             },
             onValueChangeFinished = { onCommit(v.toInt()) },
-            valueRange = 0f..100f,
+            valueRange = min.toFloat()..max.toFloat(),
             colors = SliderDefaults.colors(
                 thumbColor = AccentColor,
                 activeTrackColor = AccentColor,
@@ -256,9 +268,15 @@ fun ChipRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
+            val interaction = remember { MutableInteractionSource() }
+            val scale = rememberPressScale(interaction, 0.97f)
             Box(
                 Modifier
                     .weight(1f)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
                     .clip(RoundedCornerShape(FieldCorner))
                     .background(if (on) AccentColor else FieldTint)
                     .border(
@@ -266,7 +284,10 @@ fun ChipRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
                         if (on) Color.Transparent else LineColor,
                         RoundedCornerShape(FieldCorner)
                     )
-                    .clickable { onSelect(i) }
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = LocalIndication.current
+                    ) { onSelect(i) }
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -302,12 +323,20 @@ fun ActionButton(text: String, modifier: Modifier = Modifier, onClick: () -> Uni
     } else {
         base.background(AccentColor)
     }
+    val interaction = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interaction)
     Box(
-        bg.border(
+        bg.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }.border(
             1.dp,
             if (glass) Color.White.copy(alpha = 0.45f) else Color.Transparent,
             shape
-        ).clickable { onClick() }
+        ).clickable(
+            interactionSource = interaction,
+            indication = LocalIndication.current
+        ) { onClick() }
     ) {
         // 底色单独一层：haze 只做模糊，颜色自己画，这样换色一定看得见
         if (glass) {
@@ -341,12 +370,20 @@ fun GhostButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit
     } else {
         base.background(FieldTint)
     }
+    val interaction = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interaction)
     Box(
-        bg.border(
+        bg.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }.border(
             1.dp,
             if (glass) Color.White.copy(alpha = 0.32f) else LineColor,
             shape
-        ).clickable { onClick() }
+        ).clickable(
+            interactionSource = interaction,
+            indication = LocalIndication.current
+        ) { onClick() }
     ) {
         if (glass) {
             Box(

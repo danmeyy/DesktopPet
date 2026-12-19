@@ -44,6 +44,7 @@ class ScreenLogActivity : ComponentActivity() {
     @Composable
     private fun ScreenLogScreen(spec: Theme.Spec, bg: Bitmap?, soft: Bitmap?) {
         val rows = remember { Logs.screenItems() }
+        val stagger = rememberStaggerState()
         PageFrame(
             spec = spec,
             bg = bg,
@@ -67,13 +68,15 @@ class ScreenLogActivity : ComponentActivity() {
                     // 只剩一条时整张卡才 40 多 dp 高，26dp 圆角会被形状按比例缩掉一截，
                     // 分片画法对不上，直接画一整张卡
                     item {
-                        PageCard(soft) { ScreenRow(rows[0]) }
+                        StaggerIn(0, stagger) { PageCard(soft) { ScreenRow(rows[0]) } }
                     }
                 } else {
                     items(count = rows.size) { i ->
-                        CardRunRow(soft, first = i == 0, last = i == rows.size - 1) {
-                            if (i > 0) DividerLine()
-                            ScreenRow(rows[i])
+                        StaggerIn(i, stagger) {
+                            CardRunRow(soft, first = i == 0, last = i == rows.size - 1) {
+                                if (i > 0) DividerLine()
+                                ScreenRow(rows[i])
+                            }
                         }
                     }
                 }

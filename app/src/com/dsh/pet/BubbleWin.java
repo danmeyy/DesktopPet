@@ -3,11 +3,11 @@ package com.dsh.pet;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
-import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.TextView;
 
 /**
@@ -44,15 +44,12 @@ public class BubbleWin {
         this.wm = wm;
         view = new TextView(ctx);
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        view.setTextColor(Color.parseColor("#1B2430"));
+        view.setTextColor(Color.parseColor("#14202F"));
         view.setLineSpacing(dp(ctx, 2), 1f);
         view.setMaxLines(10);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#F7FAFF"));
-        bg.setCornerRadius(dp(ctx, 14));
-        bg.setStroke(dp(ctx, 1), Color.parseColor("#C9D8EE"));
-        view.setBackground(bg);
-        view.setPadding(dp(ctx, 11), dp(ctx, 8), dp(ctx, 11), dp(ctx, 8));
+        view.setBackground(new BubbleBg(ctx));
+        view.setLineSpacing(dp(ctx, 3), 1f);
+        view.setPadding(dp(ctx, 15), dp(ctx, 10), dp(ctx, 15), dp(ctx, 12));
         view.setAlpha(0f);
 
         lp = new WindowManager.LayoutParams(1, 1,
@@ -110,6 +107,7 @@ public class BubbleWin {
     public void show(String text, int px, int py, int pw, int ph,
                      int screenW, int screenH, int maxW) {
         if (!usable()) return;
+        boolean wasVisible = visible();
         cancelHide();
         view.setText(text);
         int spec = View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST);
@@ -149,7 +147,21 @@ public class BubbleWin {
             Brain.diag("bubble update failed: " + t);
             return;
         }
-        view.animate().alpha(1f).setDuration(120).start();
+        view.animate().cancel();
+        view.setPivotX(bw / 2f);
+        view.setPivotY(bh);
+        if (wasVisible) {
+            // 同一气泡还在显示时只换字，不重新弹一次
+            view.setAlpha(1f);
+            view.setScaleX(1f);
+            view.setScaleY(1f);
+        } else {
+            view.setAlpha(0f);
+            view.setScaleX(0.92f);
+            view.setScaleY(0.92f);
+            view.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(170).setInterpolator(new DecelerateInterpolator()).start();
+        }
         final long life = Math.min(14000L, 3000L + text.length() * 120L);
         hideRunnable = new Hide(this);
         view.postDelayed(hideRunnable, life);

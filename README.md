@@ -87,3 +87,4 @@ plugin/                 宿主插件（随 APK 自带的同一份）
 - 代码 MIT，见 [LICENSE](LICENSE)。
 - **动作素材来自 [dsh-pet](https://www.npmjs.com/package/dsh-pet)，版权归原作者**，本仓库只是打包使用，二次分发请保留这份声明。
 - 这是个人自用的构建，与 dsh-pet 原作者无关。
+- 利用DeepSeek开发。
